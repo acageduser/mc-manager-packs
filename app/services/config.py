@@ -1,84 +1,78 @@
-import os
-import json
+"""Local settings. Secrets remain in the existing DPAPI secret store."""
+import os, json, tempfile, base64
+from pathlib import Path
 import appdirs
-from typing import List
-from .secret_store import (
-    save_pat as _save_pat_dpapi,
-    load_pat as _load_pat_dpapi,
-    store_path as _secrets_path,
-)
+from .secret_store import save_pat, load_pat, store_path
+from . import bundled_trust
 
-APP_NAME = "MinecraftManager"
+APP_NAME = 'MinecraftManager'
 SETTINGS_DIR = appdirs.user_data_dir(APP_NAME, appauthor=False, roaming=False)
-SETTINGS_FILE = os.path.join(SETTINGS_DIR, "settings.json")
+SETTINGS_FILE = os.path.join(SETTINGS_DIR, 'settings.json')
+NEVER_TOUCH = ['saves','screenshots','logs','crash-reports','Backups',
+               'launcher_accounts.json','launcher_accounts_microsoft_store.json',
+               'launcher_profiles.json','launcher_profiles_microsoft_store.json',
+               'launcher_msa_credentials.bin','usercache.json']
+DEFAULT_CHECKED = ['config','journeymap','libraries','mods','resourcepacks','shaderpacks',
+                   'options.txt','optionsof.txt','optionsshaders.txt','servers.dat']
 
-NEVER_TOUCH = ["saves", "screenshots", "logs", "crash-reports"]
+def default_minecraft_path():
+    return os.path.join(os.environ['APPDATA'], '.minecraft') if os.environ.get('APPDATA') else ''
 
-DEFAULT_CHECKED = [
-    "config", "journeymap", "libraries", "mods", "resourcepacks", "shaderpacks",
-    "options.txt", "optionsof.txt", "optionsshaders.txt", "servers.dat"
-]
+def defaults():
+    s = dict(repo_owner='acageduser',repo_name='mc-manager-packs',minecraft_path=default_minecraft_path(),
+        dry_run=False,keep_backups=3,telemetry_enabled=False,last_applied_version='',last_applied_sha256='',
+        last_applied_source='',start_tab='user',auto_update=False,auto_close=False,auto_build=False,
+        auto_publish=False,include_selected=list(DEFAULT_CHECKED),silent_startup=False,
+        trusted_public_key='',trusted_repo='',bundled_trust_initialized=False)
+    return _apply_bundled_trust(s)
 
-def default_minecraft_path() -> str:
-    appdata = os.environ.get("APPDATA") or ""
-    return os.path.join(appdata, ".minecraft") if appdata else ""
+def _apply_bundled_trust(s):
+    # Only enroll once. Preserve explicit trust and subsequent user revocation.
+    key = bundled_trust.TRUSTED_PUBLIC_KEY
+    if not key or s.get('bundled_trust_initialized') is True:
+        return s
+    if len(base64.b64decode(key, validate=True)) != 32:
+        raise ValueError('Invalid bundled Ed25519 public key.')
+    if (repo_identity(s) == bundled_trust.TRUSTED_REPO
+            and not s.get('trusted_public_key') and not s.get('trusted_repo')):
+        s.update(trusted_public_key=key, trusted_repo=bundled_trust.TRUSTED_REPO)
+    s['bundled_trust_initialized'] = True
+    return s
 
-def _default_settings() -> dict:
-    return {
-        "repo_owner": "acageduser",
-        "repo_name": "mc-manager-packs",
-        "minecraft_path": default_minecraft_path(),
-        "dry_run": False,
-        "keep_backups": 3,
-        "telemetry_enabled": False,
-        "last_applied_version": "",
-        # UI preference
-        "start_tab": "user",      # NEW: "user" or "admin"
-        # User automation
-        "auto_update": False,
-        "auto_close":  False,
-        # Admin automation
-        "auto_build":  False,
-        "auto_publish": False,
-        # saved selection for admin tree
-        "include_selected": list(DEFAULT_CHECKED),
-    }
+def atomic_json(path, data):
+    p = Path(path); p.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix='.tmp-',dir=p.parent)
+    try:
+        with os.fdopen(fd,'w',encoding='utf-8') as f:
+            json.dump(data,f,indent=2,ensure_ascii=False); f.flush(); os.fsync(f.fileno())
+        os.replace(temp,p)
+    finally:
+        if os.path.exists(temp): os.unlink(temp)
 
-def _ensure_dir():
-    os.makedirs(SETTINGS_DIR, exist_ok=True)
+def load_settings():
+    p = Path(SETTINGS_FILE)
+    if not p.exists():
+        s=defaults(); save_settings(s); return s
+    data=json.loads(p.read_text(encoding='utf-8'))
+    # Do not inherit the new repository's trust into an existing custom repo.
+    base = defaults()
+    base.update(trusted_public_key='', trusted_repo='', bundled_trust_initialized=False)
+    s = {**base, **data}
+    before = dict(s)
+    _apply_bundled_trust(s)
+    if s != before:
+        save_settings(s)
+    return s
 
-def load_settings() -> dict:
-    _ensure_dir()
-    if not os.path.exists(SETTINGS_FILE):
-        data = _default_settings()
-        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-        return data
-
-    with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    # backfill missing keys
-    baseline = _default_settings()
-    for k, v in baseline.items():
-        data.setdefault(k, v)
-    return data
-
-def save_settings(data: dict):
-    _ensure_dir()
-    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-
-def settings_store_location() -> str: return SETTINGS_FILE
-def pat_store_location() -> str: return _secrets_path()
-
-def set_pat(token: str) -> str: return _save_pat_dpapi(token)
-def get_pat() -> str | None: return os.environ.get("GITHUB_TOKEN") or _load_pat_dpapi()
-
-def get_include_selection() -> List[str]:
-    return list(load_settings().get("include_selected", DEFAULT_CHECKED))
-
-def set_include_selection(paths: List[str]):
-    s = load_settings()
-    s["include_selected"] = list(paths)
-    save_settings(s)
+def save_settings(data): atomic_json(SETTINGS_FILE,data)
+def settings_store_location(): return SETTINGS_FILE
+def pat_store_location(): return store_path()
+def set_pat(token): return save_pat(token)
+def get_pat(): return os.environ.get('GITHUB_TOKEN') or load_pat()
+def get_include_selection(): return list(load_settings()['include_selected'])
+def set_include_selection(paths):
+    s=load_settings(); s['include_selected']=list(paths); save_settings(s)
+def repo_identity(s):
+    for x in (s['repo_owner'],s['repo_name']):
+        if not isinstance(x,str) or not x or x in ('.','..') or any(not (c.isascii() and (c.isalnum() or c in '-_.')) for c in x): raise ValueError('Invalid GitHub repository name.')
+    return f"{s['repo_owner']}/{s['repo_name']}".casefold()

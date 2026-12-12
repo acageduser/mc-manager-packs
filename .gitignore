@@ -1,53 +1,53 @@
-# Python
+
+# Python virtual environments
+.venv/
+.venv-build/
+venv/
+env/
+
+# Python cache files
 __pycache__/
 *.py[cod]
 *$py.class
 
-# C extensions
-*.pyd
-*.pyo
-*.so
-*.dll
-
-# Distribution / packaging
-.Python
+# PyInstaller build artifacts
 build/
 dist/
-*.egg-info/
-*.egg
-*.whl
 *.spec
 
-# Virtual environments
-.venv/
-venv/
-env/
-ENV/
-pythonenv*
-pip-wheel-metadata/
+# Generated Minecraft packages
+out/
+minecraft-pack.zip
 
-# Unit test / coverage
+# Generated build reports
+build-dependencies.txt
+test-results.txt
+
+# Test artifacts
 .pytest_cache/
-.coverage*
-.cache/
-.mypy_cache/
+.coverage
 htmlcov/
 
-# IDE / Editor
+# IDE settings
 .vscode/
 .idea/
-*.code-workspace
 
-# OS junk
-.DS_Store
+# Operating system files
 Thumbs.db
-desktop.ini
+Desktop.ini
+.DS_Store
 
-# Logs
+# Credentials and private keys
+.env
+.env.*
+!.env.example
+secrets.json
+settings.json
+signing-key.dpapi.json
+*.pem
+*.key
+
+# Temporary files and logs
+*.tmp
 *.log
-
-# App-specific
-out/            # local output folder created by the app when run from source
-
-# Generated archives (avoid committing built packs)
-*.zip
+*.bak

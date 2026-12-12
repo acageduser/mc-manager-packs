@@ -1,38 +1,25 @@
-from PySide6.QtCore import QObject, Signal, QThread
+"""Qt worker with cooperative cancellation and deterministic thread cleanup."""
+from threading import Event
+from PySide6.QtCore import QObject, Signal, Slot, QThread
 
 class Worker(QObject):
-    progressed = Signal(float)          # 0..1
-    message = Signal(str)
-    finished = Signal(object)
-    failed = Signal(str)
-    started = Signal()
-
-    def __init__(self, fn, *args, **kwargs):
-        super().__init__()
-        self._fn = fn
-        self._args = args
-        self._kwargs = kwargs
-        self._cancel = False
-
+    progressed=Signal(float); message=Signal(str); finished=Signal(object); failed=Signal(str)
+    started=Signal(); completed=Signal()
+    def __init__(self,fn,*args,**kwargs):
+        super().__init__(); self.fn=fn; self.args=args; self.kwargs=kwargs; self.stop=Event()
     def cancel(self):
-        self._cancel = True
-        self.message.emit("Cancel requested...")
-
+        self.stop.set(); self.message.emit('Cancellation requested; finishing or rolling back safely.')
+    @Slot()
     def run(self):
         self.started.emit()
         try:
-            def progress(p):
-                self.progressed.emit(max(0.0, min(1.0, float(p))))
-            def log(msg):
-                self.message.emit(str(msg))
-            result = self._fn(progress=progress, log=log, cancelled=lambda: self._cancel, *self._args, **self._kwargs)
+            result=self.fn(*self.args,**self.kwargs,progress=lambda p:self.progressed.emit(max(0.,min(1.,float(p)))),log=lambda m:self.message.emit(str(m)),cancelled=self.stop.is_set)
             self.finished.emit(result)
-        except Exception as ex:
-            self.failed.emit(str(ex))
+        except Exception as exc: self.failed.emit(str(exc))
+        finally: self.completed.emit()
 
-def run_in_thread(fn, *args, **kwargs):
-    th = QThread()
-    worker = Worker(fn, *args, **kwargs)
-    worker.moveToThread(th)
-    th.started.connect(worker.run)
-    return th, worker
+def run_in_thread(fn,*args,**kwargs):
+    thread=QThread(); worker=Worker(fn,*args,**kwargs); worker.moveToThread(thread)
+    thread.started.connect(worker.run); worker.completed.connect(thread.quit)
+    thread.finished.connect(worker.deleteLater)
+    return thread,worker
